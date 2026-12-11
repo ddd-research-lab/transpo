@@ -1,0 +1,681 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>通勤費 支給カレンダー</title>
+<meta name="claude:search" content="通勤費（定期代・自転車通勤手当）を現金で渡す日と金額を、月ごとに日付を縦に並べた一覧で確認できる事務用ツール。従業員ごとに部署・区分・定期の期間・金額・初回開始日を登録すると、定期の更新日から支給日を自動計算し、日計・月合計・部署別集計・金種表を出す。A4縦で印刷できる帳票風の画面で、受領印欄と承認印欄つき。">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter+Tight:wght@500;700&display=swap" rel="stylesheet">
+<style>
+/* VOICE: 経理の帳票。静かで正確、数字が主役。
+   IDEA: 現金支給の「支給予定表」= 罫線の入った月次台帳。受領印欄つきでそのままコピーして回せる紙。
+   PICTURE: 白い A4 の台帳そのもの。日付が縦に並び、支給がある日だけ行が膨らむ。
+   COLOUR+TYPE: 深緑の帯 #00463c、ライム白 #e6f5c8、注意はコーラル #ff6f59。Inter Tight の数字＋和文システムフォント。
+   LAYOUT: 上帯に月合計と次の支給、タブで カレンダー／従業員／設定。紙は常に白黒で印刷向け。 */
+:root{color-scheme:light dark;--bg:light-dark(#eef2ef,#0e1613);--ink:light-dark(#14201c,#e4ebe7);--mute:light-dark(#566660,#9db0a8);--card:light-dark(#fff,#16211d);--line:light-dark(#d3dcd7,#2a3a34);--g:#00463c;--lime:#e6f5c8;--coral:#ff6f59;--in:light-dark(#fff,#0f1915)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 "Inter Tight","Hiragino Sans","Hiragino Kaku Gothic ProN","Yu Gothic UI","Yu Gothic","Meiryo",sans-serif;overflow-x:clip}
+button,input,select,textarea{font:inherit;color:inherit}
+button{cursor:pointer}
+:focus-visible{outline:3px solid var(--coral);outline-offset:2px}
+.scroll{overflow-x:auto}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+
+<style>
+.top{background:var(--g);color:#fff;padding:20px max(4vw,16px) 0}
+.top-in{max-width:1240px;margin:0 auto;display:grid;grid-template-columns:minmax(0,1fr) auto;gap:16px 32px;align-items:end}
+.top h1{margin:0;font-size:clamp(26px,3.4vw,36px);line-height:1.1;font-weight:700;letter-spacing:.01em}
+.sub{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:10px;font-size:14px}
+.pill{background:rgba(255,255,255,.12);border-radius:99px;padding:3px 12px;color:var(--lime)}
+.help{width:36px;height:36px;border-radius:50%;border:1.5px solid var(--lime);background:transparent;color:var(--lime);font-weight:700;font-size:17px}
+.fig-tot{text-align:right}
+.fig-tot .lbl{font-size:14px;color:var(--lime)}
+.fig-tot .big{font-size:clamp(34px,5vw,52px);font-weight:700;line-height:1.05;white-space:nowrap;font-variant-numeric:tabular-nums}
+.fig-tot .nx{font-size:14px;margin-top:4px;opacity:.92}
+.tabs{max-width:1240px;margin:18px auto 0;display:flex;gap:4px;overflow-x:auto}
+.tabs button{border:0;background:transparent;color:#fff;padding:12px 18px;border-radius:10px 10px 0 0;font-weight:600;min-height:44px;white-space:nowrap;opacity:.8}
+.tabs button[aria-selected=true]{background:var(--bg);color:var(--ink);opacity:1}
+.banner{max-width:1240px;margin:12px auto 0;padding:10px 14px;border-radius:10px;background:var(--lime);color:#14201c;display:none;gap:10px;align-items:center;flex-wrap:wrap}
+@media(max-width:700px){.top-in{grid-template-columns:1fr}.fig-tot{text-align:left}}
+</style>
+<header class="top noprint">
+  <div class="top-in">
+    <div>
+      <h1>通勤費 支給カレンダー</h1>
+      <div class="sub"><span class="pill" id="status">このブラウザに保存</span><button class="help" id="helpBtn" aria-label="使い方">?</button></div>
+    </div>
+    <div class="fig-tot" aria-live="polite">
+      <div class="lbl" id="totLbl">今月の支給合計</div>
+      <div class="big" id="totBig">¥0</div>
+      <div class="nx" id="nextPay"></div>
+    </div>
+  </div>
+  <nav class="tabs" role="tablist">
+    <button role="tab" aria-selected="true" data-tab="cal">カレンダー</button>
+    <button role="tab" aria-selected="false" data-tab="emp">従業員</button>
+    <button role="tab" aria-selected="false" data-tab="set">設定・データ</button>
+  </nav>
+</header>
+
+<style>
+main{padding:20px max(4vw,16px) 48px}
+.wrap{max-width:1240px;margin:0 auto}
+.ctrl{display:flex;flex-wrap:wrap;gap:10px 18px;align-items:center;margin-bottom:16px}
+.mnav{display:flex;align-items:center;gap:6px}
+.mnav b{font-size:22px;min-width:7.5em;text-align:center;font-variant-numeric:tabular-nums}
+.btn{min-height:44px;padding:8px 16px;border-radius:10px;border:1.5px solid var(--line);background:var(--card);font-weight:600}
+.btn.pri{background:var(--g);border-color:var(--g);color:#fff}
+.btn.sq{width:44px;padding:0;font-size:20px}
+.btn.warn{border-color:var(--coral);color:light-dark(#b23a28,#ff8c7a)}
+label.ck{display:flex;align-items:center;gap:6px;min-height:44px;font-size:15px}
+label.ck input{width:20px;height:20px;accent-color:var(--g)}
+select,input[type=text],input[type=number],input[type=date],input[type=month],textarea{font-size:16px;min-height:44px;padding:8px 10px;border:1.5px solid var(--line);border-radius:8px;background:var(--in)}
+.empty-st{background:var(--card);border:1.5px dashed var(--line);border-radius:14px;padding:28px;text-align:center;margin-bottom:16px}
+.empty-st p{margin:0 0 12px;color:var(--mute)}
+</style>
+<main>
+<div class="wrap">
+<div class="banner noprint" id="migrate"><span id="migTxt"></span><button class="btn pri" id="migBtn">クラウドへ移す</button></div>
+
+<section id="cal" role="tabpanel">
+  <div class="ctrl noprint">
+    <div class="mnav"><button class="btn sq" id="prevM" aria-label="前の月">‹</button><b id="mLbl"></b><button class="btn sq" id="nextM" aria-label="次の月">›</button><button class="btn" id="thisM">今月</button></div>
+    <select id="deptF" aria-label="部署で絞り込み"></select>
+    <label class="ck" style="gap:8px">日付クリックで<select id="o_click" style="min-height:40px"><option value="hide">その日を隠す</option><option value="off">休業日にする</option></select></label><button class="btn" id="unhide" hidden></button><label class="ck"><input type="checkbox" id="o_hide">支給のない日を省く</label>
+    <label class="ck" style="gap:8px">集計<select id="o_sum" style="min-height:40px"><option value="below">表の下に</option><option value="page">別ページに</option><option value="none">印刷しない</option></select></label>
+    <label class="ck"><input type="checkbox" id="o_rc">受領印欄</label>
+    <label class="ck"><input type="checkbox" id="o_dn">金種表</label>
+    <button class="btn" id="lockBtn"></button><button class="btn pri" id="printBtn">A4で印刷</button><button class="btn" id="pdfBtn">PDFで保存</button>
+  </div>
+  <div class="empty-st noprint" id="calEmpty" hidden><p>まだ従業員が登録されていません。「従業員」タブで登録するか、見本データで動きを確かめられます。</p><button class="btn pri" id="sampleBtn">見本データを入れる</button></div>
+
+<style>
+.paper-wrap{overflow-x:auto;padding-bottom:6px}
+.sheet{background:#fff;color:#111;width:100%;max-width:880px;min-width:640px;margin:0 auto;padding:28px 30px 34px;box-shadow:0 1px 0 #0001,0 10px 30px -12px #0003;border-radius:4px;font-size:13px;line-height:1.35}
+.sh-top{display:flex;justify-content:space-between;gap:16px;align-items:flex-start;margin-bottom:12px}
+.sh-t{font-size:20px;font-weight:700;letter-spacing:.08em}
+.sh-m{font-size:15px;font-weight:700;margin-top:2px}
+.sh-meta{font-size:11px;color:#444;margin-top:4px}
+.stamps{border-collapse:collapse}
+.stamps th,.stamps td{border:1px solid #111;width:15mm;text-align:center;font-size:10px;font-weight:500;padding:1px}
+.stamps td{height:15mm}
+.cal{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums}
+.cal th{font-size:11px;font-weight:600;border:1px solid #111;background:#e9e9e9;padding:4px 4px}
+.cal td{border:1px solid #888;padding:3px 5px;height:7mm;vertical-align:middle}
+.cal tr.first td{border-top:1px solid #111}
+.cal td.d{text-align:center;border-left:1px solid #111;cursor:pointer}
+@media (hover:hover){.cal td.d:hover{outline:2px solid #ff6f59;outline-offset:-2px}}
+@media print{.cal td.d:hover{outline:0}}
+.pdfbox .cal td.d{outline:0!important}
+.cal td.d b{font-size:14px;display:block}
+.cal td.d small,.cal td.per small{display:block;font-size:8.5px;color:#333;line-height:1.1}
+.cal td.w{text-align:center}
+.cal tr.sun td.d,.cal tr.sun td.w{background:#d9d9d9}
+.cal tr.sat td.d,.cal tr.sat td.w,.cal tr.off td.d,.cal tr.off td.w{background:#eee}
+.cal tr.empty td{height:6mm}
+.cal tr.gap td{height:auto;padding:2px 6px;border:1px solid #111;border-top:1.5px dashed #111;border-bottom:1.5px dashed #111;background:repeating-linear-gradient(135deg,#fff 0 5px,#efefef 5px 7px);text-align:center;font-size:10.5px;color:#222;cursor:pointer;-webkit-print-color-adjust:exact;print-color-adjust:exact}
+.cal tr.gap td span{background:#fff;padding:0 8px;letter-spacing:.04em}
+.cal td.nm{font-weight:600}
+.cal td.per{white-space:nowrap;font-size:12px}
+.cal .num{text-align:right;white-space:nowrap}
+.cal td.rc{border-right:1px solid #111}
+.cal td.ex{white-space:nowrap;font-size:12px}
+.cal td.ex small{display:block;font-size:8.5px;color:#333;line-height:1.1}
+.cal td.pd{white-space:nowrap;font-size:12px}
+.cal tfoot td{border:1px solid #111;font-weight:700;font-size:14px;padding:6px}
+.cal{table-layout:fixed}
+.cal .c-d{width:8%}.cal .c-w{width:5%}.cal .c-dept{width:11%}.cal .c-nm{width:19%}.cal .c-ty{width:8%}.cal .c-per{width:15%}.cal .c-am{width:11%}.cal .c-pd{width:13%}.cal .c-rc{width:10%}
+.cal td{overflow:hidden}
+.cal td.am{font-size:14px}
+.cal td.dp{font-size:12px;line-height:1.2}
+.sumgrid{display:grid;grid-template-columns:1fr 1fr;gap:14px;margin-top:16px;align-items:start}
+.st{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums;font-size:12px}
+.st caption{text-align:left;font-weight:700;font-size:12px;padding-bottom:3px}
+.st th,.st td{border:1px solid #888;padding:3px 6px}
+.st th{background:#e9e9e9;font-weight:600}
+.st td.num,.st th.num{text-align:right;white-space:nowrap}
+.dn{margin-top:14px}
+.sumpage.brk{margin-top:26px;padding-top:22px;border-top:2px dashed #999;position:relative}
+.sumpage.brk::before{content:"ここから別ページ";position:absolute;top:-10px;left:50%;transform:translateX(-50%);background:#fff;padding:0 10px;font-size:11px;color:#777}
+.sp-head{margin-bottom:14px}
+.sumpage.brk .st{font-size:13px}.sumpage.brk .st td,.sumpage.brk .st th{padding:5px 8px}
+.sh-note{font-size:10px;color:#444;margin-top:10px}
+@media print{
+  @page{size:A4 portrait;margin:9mm}
+  body,body.pdoc{background:#fff!important}
+  .noprint,.top,.tabs,#emp,#set,.ctrl,.empty-st,.banner{display:none!important}
+  main{padding:0}
+  #cal{display:block!important}
+  .paper-wrap{overflow:visible}
+  .sheet{box-shadow:none;max-width:none;min-width:0;padding:0;border-radius:0;font-size:9.5pt}
+  .cal tr{break-inside:avoid}
+  .sumgrid,.dn{break-inside:avoid}
+  .sumpage.brk{break-before:page;margin-top:0;padding-top:0;border-top:0}.sumpage.brk::before{display:none}
+}
+body.pdoc{background:#fff;padding:10px}
+.pdfbox{position:fixed;left:-10000px;top:0;width:726px;background:#fff}
+.pdfbox .sheet{width:726px;max-width:none;min-width:0;padding:0;box-shadow:none;border-radius:0;font-size:12.6px}
+.pdfbox .sumpage.brk{border-top:0}.pdfbox .sumpage.brk::before{display:none}
+
+</style>
+  <div class="paper-wrap"><div class="sheet" id="sheet"></div></div>
+</section>
+
+<style>
+#emp,#set{display:none}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:20px;margin-bottom:18px}
+.card h2{margin:0 0 4px;font-size:20px}
+.card .lead{margin:0 0 14px;color:var(--mute);font-size:14px}
+.fgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:12px 14px}
+.fgrid label{display:flex;flex-direction:column;gap:4px;font-size:14px;color:var(--mute)}
+.fgrid label input,.fgrid label select{color:var(--ink)}
+.fgrid .wide{grid-column:span 2}
+.frow{display:flex;gap:10px;flex-wrap:wrap;margin-top:16px;align-items:center}
+.calc{font-size:14px;color:var(--mute)}
+.calc b{color:var(--ink)}
+.lt{width:100%;border-collapse:collapse;font-size:14px;font-variant-numeric:tabular-nums}
+.lt th{text-align:left;font-weight:600;color:var(--mute);font-size:13px;border-bottom:1.5px solid var(--line);padding:8px 6px;white-space:nowrap}
+.lt td{border-bottom:1px solid var(--line);padding:8px 6px;vertical-align:top}
+.lt .num{text-align:right;white-space:nowrap}
+.lt small{color:var(--mute);display:block}
+.tag{display:inline-block;font-size:12px;border-radius:99px;padding:1px 8px;background:light-dark(#e3ede8,#22322c)}
+.tag.over{background:var(--coral);color:#2a0e08}
+.tag.ok{background:var(--lime);color:#14301f}
+.tag.end{background:light-dark(#e7e7e7,#333)}
+.acts{display:flex;gap:6px}
+.acts button{min-height:36px;padding:4px 12px;border-radius:8px;border:1.5px solid var(--line);background:var(--card);font-size:14px}
+.lhead{display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:space-between;margin-bottom:10px}
+@media(max-width:600px){.fgrid .wide{grid-column:auto}.lt{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-block:10px;border-bottom:1px solid var(--line)}.stack td{display:flow-root;border:0;padding:3px 0;padding-inline-start:7.5em;text-align:start}.stack td.num{text-align:start}.stack td::before{content:attr(data-l);float:inline-start;width:7em;margin-inline-start:-7.5em;color:var(--mute);font-size:12px}.stack td:empty{display:none}}
+</style>
+<section id="emp" role="tabpanel">
+  <div class="card">
+    <h2 id="fTitle">従業員を登録</h2>
+    <p class="lead">金額は1回に渡す額（定期なら期間分の定期代）。初回の開始日から、期間ごとに自動で更新されていきます。</p>
+    <form id="ef" autocomplete="off">
+      <input type="hidden" id="f_id">
+      <div class="fgrid">
+        <label>氏名<input type="text" id="f_name" required></label>
+        <label>部署<input type="text" id="f_dept" list="deptList"></label>
+        <label>区分<select id="f_type"><option value="pass">定期（電車・バス）</option><option value="bike">自転車</option><option value="other">その他</option></select></label>
+        <label class="r-pass">区間<input type="text" id="f_route" placeholder="例: 大森〜品川"></label>
+        <label class="r-bike">片道距離（km）<input type="number" id="f_km" min="0" step="0.1" inputmode="decimal"></label>
+        <label>期間<select id="f_term"><option value="1">1ヶ月</option><option value="3">3ヶ月</option><option value="6">6ヶ月</option><option value="12">12ヶ月</option></select></label>
+        <label>金額（1回分・円）<input type="number" id="f_amount" min="0" step="1" inputmode="numeric" required></label>
+        <label>初回の開始日<input type="date" id="f_start" required></label>
+        <label>支給日の前倒し（日）<input type="number" id="f_lead" min="0" step="1" placeholder="空欄=共通設定"></label>
+        <label>終了日（退職・変更）<input type="date" id="f_end"></label>
+        <label class="wide">備考<input type="text" id="f_note"></label>
+      </div>
+      <div class="frow"><button class="btn pri" type="submit" id="fSave">登録する</button><button class="btn" type="button" id="fClear">クリア</button><span class="calc" id="fCalc"></span></div>
+      <p class="calc" id="fWarn" hidden style="margin:12px 0 0;color:light-dark(#9a3412,#ffb4a6)">金額・期間・開始日・前倒し日数を変えると、確定していない過去の月にも反映されます。経路や金額が途中から変わる場合は、この人に終了日を入れて保存し、新しい内容を「複製」から登録してください。</p>
+    </form>
+    <datalist id="deptList"></datalist>
+  </div>
+  <div class="card">
+    <div class="lhead"><h2>登録済み <span id="empCount" class="calc"></span></h2><input type="text" id="q" placeholder="氏名・部署で検索" aria-label="検索"></div>
+    <div class="scroll"><table class="lt stack" id="empTbl"><thead><tr><th>部署</th><th>氏名</th><th>区分</th><th>区間・距離</th><th class="num">金額</th><th class="num">月額換算</th><th>いまの期間</th><th>次の支給</th><th>非課税</th><th></th></tr></thead><tbody></tbody></table></div>
+  </div>
+</section>
+
+<section id="set" role="tabpanel">
+  <div class="card">
+    <h2>支給日のルール</h2>
+    <p class="lead">個別の前倒し日数を入れた人は、そちらが優先されます。</p>
+    <div class="fgrid">
+      <label>定期の支給日：開始日の何日前<input type="number" id="s_lead" min="0" step="1"></label>
+      <label>土日祝・休業日に当たったら<select id="s_adjust"><option value="prev">前の営業日にする</option><option value="next">次の営業日にする</option><option value="none">そのまま</option></select></label>
+      <label>自転車の支給日<select id="s_bikeMode"><option value="same">定期と同じ（開始日の◯日前）</option><option value="day">毎回決まった日</option></select></label>
+      <label class="r-bday">決まった日：期間が始まる月の<select id="s_bikeMonth"><option value="prev">前月</option><option value="same">当月</option></select></label>
+      <label class="r-bday">日<input type="number" id="s_bikeDay" min="1" max="31" step="1"></label>
+    </div>
+    <div class="frow"><label class="ck"><input type="checkbox" id="s_yearEnd">年末年始（12/29〜1/3）を休業日にする</label></div>
+    <div class="fgrid" style="margin-top:8px">
+      <label class="wide">会社の休業日（1行に1日　例: 2027-08-13）<textarea id="s_extraOff" rows="3"></textarea></label>
+    </div>
+  </div>
+  <div class="card">
+    <h2>帳票の表示</h2>
+    <div class="fgrid">
+      <label>表題<input type="text" id="s_title"></label>
+      <label>会社名・事業所名<input type="text" id="s_company"></label>
+    </div>
+    <div class="frow"><label class="ck"><input type="checkbox" id="s_stamp">作成・確認・承認の押印欄を入れる</label></div>
+  </div>
+  <div class="card">
+    <h2>データ</h2>
+    <p class="lead" id="saveWhere"></p>
+    <div class="frow">
+      <button class="btn" id="expJson">バックアップを書き出す（JSON）</button>
+      <label class="btn" style="display:inline-flex;align-items:center">バックアップから戻す<input type="file" id="impJson" accept=".json,application/json" hidden></label>
+    </div>
+    <div class="frow">
+      <button class="btn" id="csvTpl">CSVのひな形</button>
+      <label class="btn" style="display:inline-flex;align-items:center">CSVから追加<input type="file" id="impCsv" accept=".csv,text/csv" hidden></label>
+      <button class="btn" id="expCsv">一覧をCSVで書き出す</button>
+    </div>
+    <div class="frow"><button class="btn warn" id="clearAll">全員を削除</button></div>
+  </div>
+</section>
+</div>
+</main>
+
+<style>
+.ov{position:fixed;inset:0;background:#0008;display:none;align-items:flex-start;justify-content:center;padding:4vh 16px;z-index:50;overflow:auto}
+.ov.on{display:flex}
+.modal{background:var(--card);color:var(--ink);border-radius:16px;max-width:720px;width:100%;padding:24px 26px;position:relative}
+.modal h2{margin:0 0 12px;font-size:22px}
+.modal h3{margin:18px 0 6px;font-size:16px}
+.modal p,.modal li{font-size:15px;max-width:68ch}
+.modal .x{position:absolute;top:12px;right:12px}
+.modal table{border-collapse:collapse;font-size:14px;font-variant-numeric:tabular-nums}
+.modal td,.modal th{border-bottom:1px solid var(--line);padding:4px 10px;text-align:left}
+.modal td.num{text-align:right}
+.toast{position:fixed;left:50%;bottom:20px;transform:translateX(-50%);background:#14201c;color:#fff;padding:10px 18px;border-radius:10px;font-size:15px;opacity:0;pointer-events:none;transition:opacity .25s;z-index:60;max-width:90vw}
+.toast.on{opacity:1}
+</style>
+<div class="ov noprint" id="helpOv" role="dialog" aria-modal="true" aria-labelledby="helpH">
+  <div class="modal">
+    <button class="btn sq x" id="helpX" aria-label="閉じる">×</button>
+    <h2 id="helpH">使い方</h2>
+    <h3>支給日の決まり方</h3>
+    <ul>
+      <li>「初回の開始日」から期間（1・3・6・12ヶ月）ごとに定期が更新され、そのたびに支給が1回発生します。</li>
+      <li>支給日は「開始日の◯日前」（設定タブ、個別指定も可）。土日祝・休業日なら前（または次）の営業日にずらします。</li>
+      <li>定期の期間はJRと同じ数え方です。1/15開始の1ヶ月定期は2/14まで、1/31開始なら2月末日まで。次の定期は終了日の翌日から。</li>
+      <li>自転車は「開始日の◯日前」か「期間が始まる月の前月（当月）◯日」を選べます。毎月払いなら開始日を1日、期間を1ヶ月にします。</li>
+      <li>退職や経路変更のときは「終了日」を入れると、その日より後の期間は出なくなります。経路が変わる人は、新しい内容で別に登録してください。</li>
+    </ul>
+    <h3>日付を隠す・休業日にする</h3>
+    <p>「日付クリックで」を「その日を隠す」にして日付をクリックすると、その日を表から省けます（支給がある日は隠せません）。省いた日は斜線の帯に「12/4（金）〜12/7（月）4日間 省略」とまとめて表示され、印刷にも出るので省略が分かります。帯をクリックすると表示に戻り、「隠した日を戻す」でその月の分をまとめて戻せます。</p>
+    <p>「休業日にする」に切り替えて日付をクリックすると、その日を会社の休業日にできます（もう一度クリックで解除）。休業日に当たる支給は、前の営業日（設定による）に移ります。登録した休業日は設定タブの一覧にも入ります。</p>
+    <h3>期間と支給日</h3>
+    <p>「期間」は今使っている、これから切れる定期の期間です。右側の日付が定期の切れる日です（例：12/15〜1/14 なら1/14に切れる）。最初に登録した分は「新規」と表示します。自転車は定期がないので、その支給が対象とする期間（例：12/8〜1/7「支給対象 1ヶ月分」）を表示します。「支給日」欄は空欄なので、手書きかスタンプで記入してください。</p>
+    <h3>印刷</h3>
+    <p>「A4で印刷」でA4縦の帳票になります。この画面が埋め込み表示のときは印刷用のHTMLファイルを保存するので、それを開くと印刷画面が出ます。行が多い月は2枚目に続き、見出し行は各ページに付きます。</p>
+    <h3>月の確定</h3>
+    <p>支給日や金額は、開くたびに今の登録内容と設定から計算し直します。印刷・支給が終わった月は「この月を確定」を押しておくと、その時点の内容で固定され、あとで従業員を編集・削除したり休業日や設定を変えたりしても、その月の表は変わりません。帳票に【確定 日付】と入ります。直したいときは「確定を解除」で再計算に戻せます。退職や経路変更は、削除ではなく「終了日」を入れる運用がおすすめです。</p>
+    <h3>集計の印刷</h3>
+    <p>「集計」で、部署別・区分別・金種表の出し方を選べます。「表の下に」はカレンダーの続きに、「別ページに」はカレンダーとは別の1枚に（表題・月・月合計つき）、「印刷しない」はカレンダーだけを印刷します。金種表を出すかどうかは「金種表」のチェックで決めます。</p>
+    <h3>PDFで保存</h3>
+    <p>「PDFで保存」は今表示している月の帳票をA4縦のPDFにします。行の途中でページが切れないよう日の区切りで改ページし、2ページ目以降にも見出し行が付きます。文字は画像としてPDFに入るため、PDF内の文字検索やコピーはできません。</p>
+    <h3>非課税限度額（1か月あたり）</h3>
+    <p>「非課税」欄は月額換算で判定しています。電車・バスは合理的な運賃等の額で上限150,000円。自転車などは片道距離で次のとおり（令和8年4月1日以後に支払われるべき分）。</p>
+    <table><thead><tr><th>片道の距離</th><th class="num">限度額</th></tr></thead><tbody id="limTbl"></tbody></table>
+    <p style="font-size:13px;color:var(--mute)">出典：国税庁「通勤手当の非課税限度額の改正について」（令和7年11月・令和8年4月）。電車と自転車を併用する人など、ここでは判定していないケースがあります。</p>
+    <h3>保存場所</h3>
+    <p id="helpSave"></p>
+  </div>
+</div>
+<div class="toast" id="toast" role="status"></div>
+
+<script>
+{
+const $=s=>document.querySelector(s),$$=s=>[...document.querySelectorAll(s)];
+const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const pad=n=>String(n).padStart(2,'0');
+const num=n=>Math.round(+n||0).toLocaleString('ja-JP');
+const yen=n=>'¥'+num(n);
+const ymd=d=>`${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())}`;
+const parse=s=>{const m=String(s||'').trim().match(/^(\d{4})[-\/.](\d{1,2})[-\/.](\d{1,2})$/);return m?new Date(+m[1],+m[2]-1,+m[3]):null};
+const addDays=(d,n)=>new Date(d.getFullYear(),d.getMonth(),d.getDate()+n);
+const dim=(y,m)=>new Date(y,m+1,0).getDate();
+const md=d=>`${d.getMonth()+1}/${d.getDate()}`;
+const WD='日月火水木金土';
+const TYPES={pass:'定期',bike:'自転車',other:'その他'};
+const DENOM=[10000,5000,1000,500,100,50,10,5,1];
+const LIMITS=[[2,0,'2km未満'],[10,4200,'2km以上10km未満'],[15,7300,'10km以上15km未満'],[25,13500,'15km以上25km未満'],[35,19700,'25km以上35km未満'],[45,25900,'35km以上45km未満'],[55,32300,'45km以上55km未満'],[65,38700,'55km以上65km未満'],[75,45700,'65km以上75km未満'],[85,52700,'75km以上85km未満'],[95,59600,'85km以上95km未満'],[Infinity,66400,'95km以上']];
+const DEF={title:'通勤費 支給予定表',company:'',lead:3,adjust:'prev',bikeMode:'same',bikeMonth:'prev',bikeDay:25,yearEnd:true,extraOff:'',stampBoxes:true,hidden:[]};
+const KEY='tsukin-cal:data',UKEY='tsukin-cal:ui';
+let S={emps:[],cfg:{...DEF},locks:{}},UI={click:'hide',hide:false,sum:'below',rc:true,dn:true,dept:''};
+let localEmps=[];
+let today=new Date();today.setHours(0,0,0,0);
+let VY=today.getFullYear(),VM=today.getMonth();
+let db=null,dl=null,mode='local',dbState='';
+
+try{const j=JSON.parse(localStorage.getItem(KEY)||'null');if(j){S.emps=Array.isArray(j.emps)?j.emps:[];S.cfg={...DEF,...(j.cfg||{})};S.locks=j.locks&&typeof j.locks==='object'?j.locks:{}}localEmps=S.emps.slice()}catch(e){}
+try{Object.assign(UI,JSON.parse(localStorage.getItem(UKEY)||'{}'))}catch(e){}
+const saveLocal=()=>{try{localStorage.setItem(KEY,JSON.stringify(S))}catch(e){toast('このブラウザに保存できませんでした')}};
+const saveUI=()=>{try{localStorage.setItem(UKEY,JSON.stringify(UI))}catch(e){}};
+
+let tt;function toast(t){const el=$('#toast');el.textContent=t;el.classList.add('on');clearTimeout(tt);tt=setTimeout(()=>el.classList.remove('on'),3200)}
+
+/* ---- 祝日・休業日 ---- */
+const HC={};
+function hols(y){
+  if(HC[y])return HC[y];
+  const h=new Map(),k=(m,d)=>`${y}-${pad(m)}-${pad(d)}`;
+  const nm=(m,n)=>{const f=new Date(y,m-1,1).getDay();return 1+((8-f)%7)+(n-1)*7};
+  const b=y-1980,sp=Math.floor(20.8431+0.242194*b-Math.floor(b/4)),au=Math.floor(23.2488+0.242194*b-Math.floor(b/4));
+  [[1,1,'元日'],[1,nm(1,2),'成人の日'],[2,11,'建国記念の日'],[2,23,'天皇誕生日'],[3,sp,'春分の日'],[4,29,'昭和の日'],[5,3,'憲法記念日'],[5,4,'みどりの日'],[5,5,'こどもの日'],[7,nm(7,3),'海の日'],[8,11,'山の日'],[9,nm(9,3),'敬老の日'],[9,au,'秋分の日'],[10,nm(10,2),'スポーツの日'],[11,3,'文化の日'],[11,23,'勤労感謝の日']].forEach(([m,d,n])=>h.set(k(m,d),n));
+  for(let d=new Date(y,0,2);d.getFullYear()===y;d=addDays(d,1)){const s=ymd(d);if(!h.has(s)&&d.getDay()!==0&&h.has(ymd(addDays(d,-1)))&&h.has(ymd(addDays(d,1))))h.set(s,'国民の休日')}
+  [...h.keys()].sort().forEach(s=>{const d=parse(s);if(d.getDay()===0){let x=addDays(d,1);while(h.has(ymd(x)))x=addDays(x,1);if(x.getFullYear()===y)h.set(ymd(x),'振替休日')}});
+  return HC[y]=h;
+}
+const holName=d=>hols(d.getFullYear()).get(ymd(d))||'';
+let offSet=null;
+function companyOff(d){
+  if(!offSet){offSet=new Set();String(S.cfg.extraOff||'').split(/[\s,、]+/).forEach(t=>{const p=parse(t);if(p)offSet.add(ymd(p))})}
+  const m=d.getMonth()+1,dd=d.getDate();
+  return (S.cfg.yearEnd&&((m===12&&dd>=29)||(m===1&&dd<=3)))||offSet.has(ymd(d));
+}
+const isOff=d=>d.getDay()===0||d.getDay()===6||!!holName(d)||companyOff(d);
+
+/* ---- 期間と支給日 ---- */
+function periodEnd(s,n){const t=new Date(s.getFullYear(),s.getMonth()+n,1),last=dim(t.getFullYear(),t.getMonth()),d=s.getDate();return d>last?new Date(t.getFullYear(),t.getMonth(),last):new Date(t.getFullYear(),t.getMonth(),d-1)}
+function prevStart(s,n){const t=addDays(s,-1),c=new Date(s.getFullYear(),s.getMonth()-n,1),d=Math.min(s.getDate(),dim(c.getFullYear(),c.getMonth()));let x=new Date(c.getFullYear(),c.getMonth(),d);for(let j=-3;j<=3;j++){const y=addDays(x,j);if(ymd(periodEnd(y,n))===ymd(t))return y}return x}
+function payDate(e,s){
+  const c=S.cfg;let p;
+  if(e.type==='bike'&&c.bikeMode==='day'){const t=new Date(s.getFullYear(),s.getMonth()+(c.bikeMonth==='prev'?-1:0),1);p=new Date(t.getFullYear(),t.getMonth(),Math.min(Math.max(1,+c.bikeDay||1),dim(t.getFullYear(),t.getMonth())))}
+  else{const ld=(e.lead===''||e.lead==null)?(+c.lead||0):(+e.lead||0);p=addDays(s,-ld)}
+  if(c.adjust!=='none'){const st=c.adjust==='next'?1:-1;let g=0;while(isOff(p)&&g++<30)p=addDays(p,st)}
+  return p;
+}
+function periods(e,from,to){
+  const out=[],s0=parse(e.start);if(!s0)return out;
+  const n=Math.max(1,+e.term||1),stop=parse(e.end);let s=s0,ps=null;
+  for(let i=0;i<1500;i++){if(stop&&s>stop)break;const en=periodEnd(s,n),p=payDate(e,s);if(p>to)break;if(p>=from)out.push({e,s,en,p,ps:ps||prevStart(s,n),first:!ps});ps=s;s=addDays(en,1)}
+  return out;
+}
+function curPeriod(e){const s0=parse(e.start);if(!s0||s0>today)return null;const n=Math.max(1,+e.term||1),stop=parse(e.end);let s=s0;for(let i=0;i<1500;i++){if(stop&&s>stop)return null;const en=periodEnd(s,n);if(today<=en)return{s,en};s=addDays(en,1)}return null}
+const nextPay=e=>periods(e,today,addDays(today,800))[0]||null;
+function limitFor(e){const per=(+e.amount||0)/Math.max(1,+e.term||1);if(e.type==='bike'){if(e.km===''||e.km==null)return{per,lim:null};const L=LIMITS.find(l=>+e.km<l[0]);return{per,lim:L[1]}}if(e.type==='pass')return{per,lim:150000};return{per,lim:null}}
+const depts=()=>[...new Set(S.emps.map(e=>e.dept||'').filter(Boolean))].sort((a,b)=>a.localeCompare(b,'ja'));
+const sortE=(a,b)=>(a.e.dept||'').localeCompare(b.e.dept||'','ja')||(a.e.name||'').localeCompare(b.e.name||'','ja');
+
+const lockId=(y,m)=>`m${y}-${pad(m+1)}`;
+const snapRow=x=>({dept:x.e.dept||'',name:x.e.name||'',type:x.e.type,term:+x.e.term||1,amount:+x.e.amount||0,s:ymd(x.s),en:ymd(x.en),p:ymd(x.p),ps:x.ps?ymd(x.ps):'',first:!!x.first});
+const fromSnap=r=>({e:{dept:r.dept,name:r.name,type:r.type,term:r.term,amount:r.amount},s:parse(r.s),en:parse(r.en),p:parse(r.p),ps:parse(r.ps),first:!!r.first});
+function calcEntries(y,m){const from=new Date(y,m,1),to=new Date(y,m+1,0),out=[];S.emps.forEach(e=>out.push(...periods(e,from,to)));return out.sort((a,b)=>a.p-b.p||sortE(a,b))}
+function monthEntries(y,m,dept){
+  const L=S.locks[lockId(y,m)];
+  if(L&&Array.isArray(L.rows))return L.rows.map(fromSnap).filter(x=>x.s&&x.p&&(!dept||x.e.dept===dept)).sort((a,b)=>a.p-b.p||sortE(a,b));
+  const from=new Date(y,m,1),to=new Date(y,m+1,0),out=[];
+  S.emps.forEach(e=>{if(dept&&(e.dept||'')!==dept)return;out.push(...periods(e,from,to))});
+  return out.sort((a,b)=>a.p-b.p||sortE(a,b));
+}
+function denomOf(a){const r={};let x=Math.round(+a||0);DENOM.forEach(d=>{r[d]=Math.floor(x/d);x%=d});return r}
+
+/* ---- 帳票 ---- */
+function renderSheet(){
+  const c=S.cfg,LK=S.locks[lockId(VY,VM)],ents=monthEntries(VY,VM,UI.dept),by=new Map();
+  ents.forEach(x=>{const d=x.p.getDate();if(!by.has(d))by.set(d,[]);by.get(d).push(x)});
+  const R=UI.rc,last=dim(VY,VM),NC=R?9:8,hid=new Set(S.cfg.hidden||[]);let rows='',gap=[];
+  const flush=()=>{if(!gap.length)return;const a=gap[0],b=gap[gap.length-1],man=gap.some(x=>hid.has(ymd(x)));
+    rows+=`<tr class="gap"><td colspan="${NC}" tabindex="0" role="button" data-gap="${gap.map(ymd).join(',')}" title="${man?'クリックで表示に戻す':''}"><span>${md(a)}（${WD[a.getDay()]}）${gap.length>1?`〜 ${md(b)}（${WD[b.getDay()]}）`:''}　${gap.length}日間 省略（支給なし）</span></td></tr>`;gap=[]};
+  for(let d=1;d<=last;d++){
+    const dt=new Date(VY,VM,d),dw=dt.getDay(),hn=holName(dt),co=companyOff(dt),list=by.get(d)||[];
+    if(!list.length&&(UI.hide||autoHide||hid.has(ymd(dt)))){gap.push(dt);continue}
+    flush();
+    const cls=(dw===0||hn)?'sun':dw===6?'sat':co?'off':'',tag=hn||(co?'休業日':''),n=Math.max(1,list.length);
+    const dc=`<td class="d" rowspan="${n}" tabindex="0" role="button" data-date="${ymd(dt)}" title="${UI.click==='hide'?'クリックでこの日を隠す':'クリックで休業日を切り替え'}"><b>${d}</b>${tag?`<small>${esc(tag)}</small>`:''}</td><td class="w" rowspan="${n}">${WD[dw]}</td>`;
+    if(!list.length){rows+=`<tr class="${cls} empty first">${dc}<td></td><td></td><td></td><td></td><td></td><td class="pd"></td>${R?'<td class="rc"></td>':''}</tr>`;continue}
+    list.forEach((x,i)=>{
+      const pd='<td class="pd"></td>';
+      rows+=`<tr class="${cls}${i?'':' first'}">${i?'':dc}<td class="dp">${esc(x.e.dept)}</td><td class="nm">${esc(x.e.name)}</td><td>${TYPES[x.e.type]||''}</td><td class="ex">${x.e.type==='bike'?`${md(x.s)}〜${md(x.en)}<small>支給対象 ${+x.e.term||1}ヶ月分</small>`:x.first?`新規<small>${md(x.s)}から ${+x.e.term||1}ヶ月</small>`:`${md(x.ps)}〜${md(addDays(x.s,-1))}<small>${+x.e.term||1}ヶ月</small>`}</td><td class="num am">${num(x.e.amount)}</td>${pd}${R?'<td class="rc"></td>':''}</tr>`});
+  }
+  flush();
+  const tot=ents.reduce((a,x)=>a+(+x.e.amount||0),0);
+  const dsum=new Map(),tsum={pass:0,bike:0,other:0},tcnt={pass:0,bike:0,other:0};
+  ents.forEach(x=>{const k=x.e.dept||'（未設定）';const v=dsum.get(k)||[0,0];v[0]++;v[1]+=+x.e.amount||0;dsum.set(k,v);tsum[x.e.type]=(tsum[x.e.type]||0)+(+x.e.amount||0);tcnt[x.e.type]=(tcnt[x.e.type]||0)+1});
+  const dRows=[...dsum].sort((a,b)=>a[0].localeCompare(b[0],'ja')).map(([k,v])=>`<tr><td>${esc(k)}</td><td class="num">${v[0]}</td><td class="num">${num(v[1])}</td></tr>`).join('')||'<tr><td colspan="3">支給なし</td></tr>';
+  const tRows=Object.keys(TYPES).filter(k=>tcnt[k]).map(k=>`<tr><td>${TYPES[k]}</td><td class="num">${tcnt[k]}</td><td class="num">${num(tsum[k])}</td></tr>`).join('')||'<tr><td colspan="3">支給なし</td></tr>';
+  let dn='';
+  if(UI.dn&&ents.length){
+    const days=[...by.keys()].sort((a,b)=>a-b),tot2={};DENOM.forEach(d=>tot2[d]=0);
+    const body=days.map(d=>{const cnt={};DENOM.forEach(k=>cnt[k]=0);by.get(d).forEach(x=>{const r=denomOf(x.e.amount);DENOM.forEach(k=>{cnt[k]+=r[k];tot2[k]+=r[k]})});return`<tr><td>${VM+1}/${d}（${WD[new Date(VY,VM,d).getDay()]}）</td>${DENOM.map(k=>`<td class="num">${cnt[k]||''}</td>`).join('')}<td class="num">${num(by.get(d).reduce((a,x)=>a+(+x.e.amount||0),0))}</td></tr>`}).join('');
+    dn=`<table class="st dn"><caption>金種表（1人ずつ封筒に分ける場合の枚数）</caption><thead><tr><th>支給日</th>${DENOM.map(k=>`<th class="num">${num(k)}</th>`).join('')}<th class="num">金額</th></tr></thead><tbody>${body}<tr><th>合計</th>${DENOM.map(k=>`<th class="num">${tot2[k]||''}</th>`).join('')}<th class="num">${num(tot)}</th></tr></tbody></table>`;
+  }
+  const stamps=c.stampBoxes?`<table class="stamps"><tr><th>承認</th><th>確認</th><th>作成</th></tr><tr><td></td><td></td><td></td></tr></table>`:'';
+  $('#sheet').innerHTML=`<div class="sh-top"><div><div class="sh-t">${esc(c.title||DEF.title)}</div><div class="sh-m">${VY}年${VM+1}月 支給分${UI.dept?`　${esc(UI.dept)}`:''}</div><div class="sh-meta">${c.company?esc(c.company)+'　':''}作成日 ${today.getFullYear()}/${today.getMonth()+1}/${today.getDate()}　支給 ${ents.length}件・${by.size}日${LK?`　【確定 ${esc(LK.at||'')}】`:''}</div></div>${stamps}</div>
+<table class="cal"><colgroup><col class="c-d"><col class="c-w"><col class="c-dept"><col class="c-nm"><col class="c-ty"><col class="c-per"><col class="c-am"><col class="c-pd">${R?'<col class="c-rc">':''}</colgroup><thead><tr><th>予定日</th><th>曜</th><th>部署</th><th>氏名</th><th>区分</th><th>期間</th><th>金額</th><th>支給日</th>${R?'<th>受領印</th>':''}</tr></thead><tbody>${rows}</tbody><tfoot><tr><td colspan="6">月合計（${ents.length}件）</td><td class="num">${yen(tot)}</td><td></td>${R?'<td></td>':''}</tr></tfoot></table>
+${UI.sum==='none'?'':`<div class="sumpage${UI.sum==='page'?' brk':''}">${UI.sum==='page'?`<div class="sp-head"><div class="sh-t">${esc(c.title||DEF.title)}　集計</div><div class="sh-m">${VY}年${VM+1}月 支給分${UI.dept?`　${esc(UI.dept)}`:''}　月合計 ${yen(tot)}（${ents.length}件）</div></div>`:''}<div class="sumgrid"><table class="st"><caption>部署別</caption><thead><tr><th>部署</th><th class="num">件数</th><th class="num">金額</th></tr></thead><tbody>${dRows}</tbody></table><table class="st"><caption>区分別</caption><thead><tr><th>区分</th><th class="num">件数</th><th class="num">金額</th></tr></thead><tbody>${tRows}</tbody></table></div>${dn}</div>`}<div class="sh-note">支給日は定期の開始日から自動計算（土日祝・休業日は${c.adjust==='next'?'翌':c.adjust==='none'?'調整なし':'前'}${c.adjust==='none'?'':'営業日'}）。期間：定期は今の定期の期間で、右側の日付が切れる日（初回は「新規」）。自転車は今回支給の対象期間。</div>`;
+  return {tot,n:ents.length,days:by.size};
+}
+
+function renderTop(r){
+  $('#mLbl').textContent=`${VY}年${VM+1}月`;
+  const isNow=VY===today.getFullYear()&&VM===today.getMonth();
+  $('#totLbl').textContent=`${isNow?'今月':`${VY}年${VM+1}月`}の支給合計${UI.dept?`（${UI.dept}）`:''}`;
+  $('#totBig').textContent=yen(r.tot);
+  let best=null;S.emps.forEach(e=>{const p=nextPay(e);if(p&&(!best||p.p<best))best=p.p});
+  if(best){const list=[];S.emps.forEach(e=>periods(e,best,best).forEach(x=>list.push(x)));$('#nextPay').textContent=`${r.n}件・${r.days}日　｜　次の支給 ${md(best)}（${WD[best.getDay()]}）${list.length}名 ${yen(list.reduce((a,x)=>a+(+x.e.amount||0),0))}`}
+  else $('#nextPay').textContent=`${r.n}件・${r.days}日`;
+  const ds=depts();$('#deptF').innerHTML=`<option value="">全部署</option>`+ds.map(d=>`<option${d===UI.dept?' selected':''}>${esc(d)}</option>`).join('');
+  $('#deptList').innerHTML=ds.map(d=>`<option value="${esc(d)}">`).join('');
+  {const pre=`${VY}-${pad(VM+1)}-`,c=(S.cfg.hidden||[]).filter(x=>x.startsWith(pre)).length,u=$('#unhide');u.hidden=!c;u.textContent=`隠した日を戻す（${c}）`}
+  $('#calEmpty').hidden=S.emps.length>0||dbState==='loading';
+}
+
+function renderEmps(){
+  const q=($('#q').value||'').trim();
+  const list=S.emps.filter(e=>!q||(e.name||'').includes(q)||(e.dept||'').includes(q)).sort((a,b)=>(a.dept||'').localeCompare(b.dept||'','ja')||(a.name||'').localeCompare(b.name||'','ja'));
+  $('#empCount').textContent=`${S.emps.length}名`;
+  $('#empTbl tbody').innerHTML=list.map(e=>{
+    const cp=curPeriod(e),np=nextPay(e),L=limitFor(e),stop=parse(e.end);
+    const ended=stop&&stop<today;
+    let tg='';
+    if(e.type==='bike'&&L.lim===0)tg='<span class="tag over">全額課税（2km未満）</span>';
+    else if(L.lim!=null)tg=L.per>L.lim?`<span class="tag over">超過 ${num(L.per-L.lim)}円/月</span>`:'<span class="tag ok">範囲内</span>';
+    else tg=e.type==='bike'?'<span class="tag">距離未入力</span>':'<span class="tag">―</span>';
+    return `<tr><td>${esc(e.dept)}</td><td><b>${esc(e.name)}</b>${e.note?`<small>${esc(e.note)}</small>`:''}</td><td>${TYPES[e.type]||''}<small>${+e.term||1}ヶ月ごと</small></td><td>${e.type==='bike'?(e.km!==''&&e.km!=null?esc(e.km)+'km':''):esc(e.route)}</td><td class="num">${num(e.amount)}</td><td class="num">${num(L.per)}</td><td>${ended?'<span class="tag end">終了</span>':cp?`${md(cp.s)}〜${md(cp.en)}`:(parse(e.start)>today?`${esc(e.start)}から`:'')}</td><td>${np?`${md(np.p)}（${WD[np.p.getDay()]}）<small>${md(np.s)}開始分</small>`:''}</td><td>${tg}</td><td><div class="acts"><button data-ed="${esc(e.id)}">編集</button><button data-cp="${esc(e.id)}">複製</button><button data-del="${esc(e.id)}">削除</button></div></td></tr>`}).join('')||`<tr><td colspan="10">${q?'見つかりません':'まだ登録がありません'}</td></tr>`;
+}
+const autoHide=false;
+function renderAll(){const r=renderSheet();renderTop(r);lockLabel();renderEmps();formCalc()}
+
+/* ---- 保存（クラウド or このブラウザ） ---- */
+function fail(err){const c=err&&err.code;if(c==='invalid_argument'||c==='not_granted')toast('保存できません（閲覧のみの権限です）');else if(c==='quota_exceeded')toast('保存できる件数の上限に達しました');else toast('保存に失敗しました。時間をおいて試してください')}
+const pick=e=>({id:e.id,name:e.name||'',dept:e.dept||'',type:e.type||'pass',route:e.route||'',km:e.km??'',term:+e.term||1,amount:+e.amount||0,start:e.start||'',lead:e.lead??'',end:e.end||'',note:e.note||''});
+async function putEmp(e){if(mode==='db'){try{await db.doc('emps/'+e.id).set(pick(e))}catch(err){fail(err)}}else saveLocal()}
+async function delEmp(id){if(mode==='db'){try{await db.doc('emps/'+id).delete()}catch(err){fail(err)}}else saveLocal()}
+let cfT=null,cfBusy=false,cfAgain=false;
+function saveCfg(){offSet=null;if(mode!=='db'){saveLocal();return}clearTimeout(cfT);cfT=setTimeout(flushCfg,700)}
+async function flushCfg(){if(cfBusy){cfAgain=true;return}cfBusy=true;try{await db.doc('cfg/main').set({...S.cfg})}catch(e){fail(e)}cfBusy=false;if(cfAgain){cfAgain=false;flushCfg()}}
+const newId=()=>'e'+Date.now().toString(36)+Math.random().toString(36).slice(2,7);
+async function putLock(k,v){if(v)S.locks[k]=v;else delete S.locks[k];if(mode==='db'){try{v?await db.doc('locks/'+k).set(v):await db.doc('locks/'+k).delete()}catch(err){fail(err)}}else saveLocal()}
+async function clearLocks(){const ks=Object.keys(S.locks);S.locks={};if(mode==='db'){for(const k of ks){try{await db.doc('locks/'+k).delete()}catch(e){}}}}
+async function addMany(arr){for(const e of arr){S.emps.push(e);if(mode==='db'){try{await db.doc('emps/'+e.id).set(pick(e))}catch(err){fail(err);break}}}if(mode!=='db')saveLocal();renderAll()}
+
+function setStatus(){
+  const t=mode==='db'?({loading:'読み込み中…',slow:'接続に時間がかかっています',err:'接続できません（表示は古い可能性あり）'}[dbState]||'クラウドに保存（共有メンバーも見られます）'):'このブラウザに保存';
+  $('#status').textContent=t;
+  const w=mode==='db'?'データはこのページ（アーティファクト）に保存され、どの端末から開いても同じ内容です。共有した相手にも見えます。':'データはこのブラウザの中だけに保存されています。別のパソコンへ移すときや念のための控えに、バックアップを書き出してください。';
+  $('#saveWhere').textContent=w;$('#helpSave').textContent=w;
+}
+async function initCaps(){
+  if(!(window.claude&&typeof claude.use==='function'))return;
+  try{dl=await claude.use('downloads')}catch(e){dl=null}
+  let d=null;try{d=await claude.use('db')}catch(e){d=null}
+  if(!d)return;
+  db=d;mode='db';dbState='loading';S.emps=[];setStatus();renderAll();
+  const tm=setTimeout(()=>{if(dbState==='loading'){dbState='slow';setStatus()}},10000);
+  db.collection('emps').onSnapshot(sn=>{
+    S.emps=sn.docs.map(x=>({...x.data(),id:x.id}));
+    if(!sn.metadata.fromCache){clearTimeout(tm);dbState='ok';setStatus();
+      const b=$('#migrate');if(sn.empty&&localEmps.length){$('#migTxt').textContent=`このブラウザに以前の登録が ${localEmps.length} 名分あります。`;b.style.display='flex'}else b.style.display='none'}
+    renderAll();
+  },()=>{clearTimeout(tm);dbState='err';setStatus();renderAll()});
+  db.collection('locks').onSnapshot(sn=>{const o={};sn.docs.forEach(x=>o[x.id]={...x.data()});S.locks=o;renderAll()},()=>{});
+  db.doc('cfg/main').onSnapshot(sn=>{if(sn.exists){S.cfg={...DEF,...sn.data()};offSet=null;fillSettings();renderAll()}},()=>{});
+}
+$('#migBtn').onclick=async()=>{$('#migrate').style.display='none';await addMany(localEmps.map(e=>({...e})));toast(`${localEmps.length}名をクラウドへ移しました`)};
+
+/* ---- 入力フォーム ---- */
+const F=id=>$('#f_'+id);
+function typeVis(){const t=F('type').value;$$('.r-pass').forEach(x=>x.style.display=t==='bike'?'none':'');$$('.r-bike').forEach(x=>x.style.display=t==='bike'?'':'none')}
+function formCalc(){
+  const s=parse(F('start').value),n=+F('term').value||1;
+  if(!s){$('#fCalc').textContent='';return}
+  const e={type:F('type').value,lead:F('lead').value,term:n,start:F('start').value},en=periodEnd(s,n),p=payDate(e,s),am=+F('amount').value||0;
+  $('#fCalc').innerHTML=`初回：<b>${md(s)}〜${md(en)}</b>　支給日 <b>${md(p)}（${WD[p.getDay()]}）</b>${am?`　月額換算 <b>${num(am/n)}円</b>`:''}`;
+}
+function clearForm(){$('#ef').reset();F('id').value='';$('#fWarn').hidden=true;$('#fTitle').textContent='従業員を登録';$('#fSave').textContent='登録する';typeVis();formCalc()}
+function fillForm(e,copy){['name','dept','type','route','km','term','amount','start','lead','end','note'].forEach(k=>F(k).value=e[k]??'');F('id').value=copy?'':e.id;$('#fWarn').hidden=!!copy;if(copy)F('name').value='';$('#fTitle').textContent=copy?'複製して登録':`${e.name} を編集`;$('#fSave').textContent=copy?'登録する':'更新する';typeVis();formCalc();$('#ef').scrollIntoView({behavior:'smooth',block:'start'});F('name').focus({preventScroll:true})}
+F('type').onchange=()=>{typeVis();if(F('type').value==='bike'&&!F('id').value)F('term').value='1';formCalc()};
+['start','term','lead','amount'].forEach(k=>F(k).addEventListener('input',formCalc));
+$('#fClear').onclick=clearForm;
+$('#ef').onsubmit=async ev=>{
+  ev.preventDefault();
+  const id=F('id').value||newId();
+  const e={id,name:F('name').value.trim(),dept:F('dept').value.trim(),type:F('type').value,route:F('route').value.trim(),km:F('km').value===''?'':+F('km').value,term:+F('term').value||1,amount:Math.round(+F('amount').value||0),start:F('start').value,lead:F('lead').value===''?'':+F('lead').value,end:F('end').value,note:F('note').value.trim()};
+  if(!e.name||!e.start){toast('氏名と初回の開始日を入れてください');return}
+  const i=S.emps.findIndex(x=>x.id===id);if(i>=0)S.emps[i]=e;else S.emps.push(e);
+  renderAll();clearForm();toast(i>=0?`${e.name} を更新しました`:`${e.name} を登録しました`);await putEmp(e);
+};
+$('#q').addEventListener('input',renderEmps);
+$('#empTbl').addEventListener('click',async ev=>{
+  const b=ev.target.closest('button');if(!b)return;
+  if(b.dataset.ed){const e=S.emps.find(x=>x.id===b.dataset.ed);if(e)fillForm(e,false)}
+  if(b.dataset.cp){const e=S.emps.find(x=>x.id===b.dataset.cp);if(e)fillForm(e,true)}
+  if(b.dataset.del){
+    if(b.dataset.arm!=='1'){b.dataset.arm='1';b.textContent='本当に削除';toast('削除すると確定していない過去の月からも消えます。退職・変更なら「編集」で終了日を入れるのがおすすめです');setTimeout(()=>{b.dataset.arm='';b.textContent='削除'},4000);return}
+    const id=b.dataset.del,e=S.emps.find(x=>x.id===id);S.emps=S.emps.filter(x=>x.id!==id);renderAll();toast(`${e?e.name:''} を削除しました`);await delEmp(id);
+  }
+});
+
+/* ---- 設定 ---- */
+const SF=['title','company','lead','adjust','bikeMode','bikeMonth','bikeDay','extraOff'];
+function fillSettings(){const a=document.activeElement;SF.forEach(k=>{const el=$('#s_'+k);if(el!==a)el.value=S.cfg[k]??''});if($('#s_yearEnd')!==a)$('#s_yearEnd').checked=!!S.cfg.yearEnd;if($('#s_stamp')!==a)$('#s_stamp').checked=!!S.cfg.stampBoxes;$$('.r-bday').forEach(x=>x.style.display=S.cfg.bikeMode==='day'?'':'none')}
+SF.forEach(k=>$('#s_'+k).addEventListener('input',ev=>{const el=ev.target;S.cfg[k]=el.type==='number'?(el.value===''?'':+el.value):el.value;$$('.r-bday').forEach(x=>x.style.display=S.cfg.bikeMode==='day'?'':'none');saveCfg();renderAll()}));
+$('#s_yearEnd').onchange=ev=>{S.cfg.yearEnd=ev.target.checked;saveCfg();renderAll()};
+$('#s_stamp').onchange=ev=>{S.cfg.stampBoxes=ev.target.checked;saveCfg();renderAll()};
+
+/* ---- ファイル ---- */
+async function saveFile(name,text,type){
+  if(dl){try{await dl.save({filename:name,data:text})}catch(e){toast('保存されませんでした')}return}
+  try{const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([text],{type}));a.download=name;document.body.append(a);a.click();setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove()},800)}catch(e){toast('この画面ではファイルを保存できません')}
+}
+const readFile=f=>new Promise((ok,ng)=>{const r=new FileReader();r.onload=()=>ok(String(r.result).replace(/^﻿/,''));r.onerror=ng;r.readAsText(f)});
+const stamp=()=>`${today.getFullYear()}${pad(today.getMonth()+1)}${pad(today.getDate())}`;
+$('#expJson').onclick=()=>saveFile(`通勤費データ_${stamp()}.json`,JSON.stringify({app:'tsukin-cal',v:1,emps:S.emps.map(pick),cfg:S.cfg,locks:S.locks},null,1),'application/json');
+$('#impJson').onchange=async ev=>{
+  const f=ev.target.files[0];ev.target.value='';if(!f)return;
+  try{const j=JSON.parse(await readFile(f));if(!Array.isArray(j.emps))throw 0;
+    const old=S.emps.map(e=>e.id);S.emps=[];if(mode==='db'){for(const id of old){try{await db.doc('emps/'+id).delete()}catch(e){}}}
+    await clearLocks();if(j.locks&&typeof j.locks==='object')for(const [k,v] of Object.entries(j.locks)){if(/^m\d{4}-\d{2}$/.test(k)&&v&&Array.isArray(v.rows))await putLock(k,v)}
+    S.cfg={...DEF,...(j.cfg||{})};saveCfg();fillSettings();
+    await addMany(j.emps.map(e=>pick({...e,id:e.id&&/^[A-Za-z0-9_-]+$/.test(e.id)?e.id:newId()})));toast(`${j.emps.length}名を読み込みました`)
+  }catch(e){toast('バックアップファイルを読めませんでした')}
+};
+const CSVH=['氏名','部署','区分','区間','片道距離km','期間月数','金額','初回開始日','前倒し日数','終了日','備考'];
+const csvCell=v=>{v=String(v??'');return /[",\n]/.test(v)?'"'+v.replace(/"/g,'""')+'"':v};
+$('#csvTpl').onclick=()=>saveFile('通勤費_ひな形.csv','﻿'+[CSVH,['山田 太郎','製造部','定期','大森〜品川','',1,'8,000'.replace(',',''),`${VY}-${pad(VM+1)}-15`,'','',''],['佐藤 花子','総務部','自転車','',4.5,1,4000,`${VY}-${pad(VM+1)}-01`,'','','']].map(r=>r.map(csvCell).join(',')).join('\r\n'),'text/csv');
+$('#expCsv').onclick=()=>saveFile(`通勤費_一覧_${stamp()}.csv`,'﻿'+[CSVH,...S.emps.map(e=>[e.name,e.dept,TYPES[e.type],e.route,e.km,e.term,e.amount,e.start,e.lead,e.end,e.note])].map(r=>r.map(csvCell).join(',')).join('\r\n'),'text/csv');
+function parseCSV(t){const rows=[];let r=[],c='',q=false;for(let i=0;i<t.length;i++){const ch=t[i];if(q){if(ch==='"'){if(t[i+1]==='"'){c+='"';i++}else q=false}else c+=ch}else if(ch==='"')q=true;else if(ch===','){r.push(c);c=''}else if(ch==='\n'||ch==='\r'){if(ch==='\r'&&t[i+1]==='\n')i++;r.push(c);rows.push(r);r=[];c=''}else c+=ch}if(c||r.length){r.push(c);rows.push(r)}return rows.filter(x=>x.some(v=>v.trim()))}
+$('#impCsv').onchange=async ev=>{
+  const f=ev.target.files[0];ev.target.value='';if(!f)return;
+  try{const rows=parseCSV(await readFile(f));if(rows.length&&rows[0][0].includes('氏名'))rows.shift();
+    const tmap={'定期':'pass','電車':'pass','バス':'pass','自転車':'bike','その他':'other'};
+    const arr=rows.map(r=>{const s=parse(r[7]);return{id:newId(),name:(r[0]||'').trim(),dept:(r[1]||'').trim(),type:tmap[(r[2]||'').trim()]||'pass',route:(r[3]||'').trim(),km:r[4]===''||r[4]==null?'':+r[4],term:+r[5]||1,amount:Math.round(+String(r[6]||'').replace(/[,¥円\s]/g,'')||0),start:s?ymd(s):'',lead:r[8]===''||r[8]==null?'':+r[8],end:parse(r[9])?ymd(parse(r[9])):'',note:(r[10]||'').trim()}}).filter(e=>e.name&&e.start);
+    if(!arr.length){toast('取り込める行がありませんでした（氏名と初回開始日が必要）');return}
+    const key=e=>[e.name,e.dept,e.start].join('|'),seen=new Set(S.emps.map(key)),add=arr.filter(e=>{const k=key(e);if(seen.has(k))return false;seen.add(k);return true});
+    if(add.length)await addMany(add);toast(`${add.length}名を追加しました${arr.length-add.length?`（同じ氏名・部署・開始日の${arr.length-add.length}件は重複として飛ばしました）`:''}`)
+  }catch(e){toast('CSVを読めませんでした')}
+};
+$('#clearAll').onclick=async ev=>{const b=ev.currentTarget;if(b.dataset.arm!=='1'){b.dataset.arm='1';b.textContent='本当に全員を削除する';setTimeout(()=>{b.dataset.arm='';b.textContent='全員を削除'},3500);return}
+  const ids=S.emps.map(e=>e.id);S.emps=[];renderAll();if(mode==='db'){for(const id of ids){try{await db.doc('emps/'+id).delete()}catch(e){}}}else saveLocal();b.dataset.arm='';b.textContent='全員を削除';toast('全員を削除しました')};
+$('#sampleBtn').onclick=()=>{
+  const y=today.getFullYear(),m=today.getMonth(),D=(mo,d)=>ymd(new Date(y,m+mo,d));
+  const s=[['製造部','青木 健太','pass','大森〜蒲田','',1,4620,D(0,6)],['製造部','石川 美咲','pass','大井町〜大森','',3,8320,D(-2,16)],['製造部','上田 翔','bike','',3.2,1,4200,D(0,1)],['営業部','江口 裕子','pass','川崎〜大森','',6,30240,D(-5,21)],['営業部','大野 拓海','pass','五反田〜大森','',1,7350,D(0,21)],['総務部','加藤 由美','pass','蒲田〜大森','',1,4620,D(1,1)],['総務部','木村 誠','bike','',12,1,7300,D(0,1)],['品質管理部','小林 真央','pass','品川〜大森','',3,17550,D(0,11)]];
+  addMany(s.map(r=>({id:newId(),dept:r[0],name:r[1],type:r[2],route:r[3],km:r[4],term:r[5],amount:r[6],start:r[7],lead:'',end:'',note:'見本データ'})));toast('見本データを入れました（不要なら「設定・データ」から全員を削除）');
+};
+
+$('#sheet').addEventListener('keydown',ev=>{if((ev.key==='Enter'||ev.key===' ')&&ev.target.matches('td.d,td[data-gap]')){ev.preventDefault();ev.target.click()}});
+
+/* ---- 月の確定 ---- */
+function lockLabel(){const L=S.locks[lockId(VY,VM)],b=$('#lockBtn');b.dataset.arm='';b.textContent=L?`確定を解除（${L.at||''} 確定）`:'この月を確定';b.classList.toggle('warn',!!L)}
+$('#lockBtn').onclick=async ev=>{
+  const b=ev.currentTarget,k=lockId(VY,VM),L=S.locks[k];
+  if(L){if(b.dataset.arm!=='1'){b.dataset.arm='1';b.textContent='本当に解除する（今の登録内容で再計算）';setTimeout(lockLabel,3500);return}
+    await putLock(k,null);renderAll();toast(`${VY}年${VM+1}月の確定を解除しました`);return}
+  const rows=calcEntries(VY,VM).map(snapRow);
+  const at=`${today.getFullYear()}/${today.getMonth()+1}/${today.getDate()}`;
+  await putLock(k,{at,rows});renderAll();toast(`${VY}年${VM+1}月を確定しました。登録や設定を変えてもこの月は変わりません`);
+};
+
+/* ---- 日付クリック：隠す／休業日 ---- */
+$('#o_sum').value=UI.sum;$('#o_sum').onchange=ev=>{UI.sum=ev.target.value;saveUI();renderAll()};
+$('#o_click').value=UI.click;$('#o_click').onchange=ev=>{UI.click=ev.target.value;saveUI();renderAll()};
+$('#unhide').onclick=()=>{const pre=`${VY}-${pad(VM+1)}-`;S.cfg.hidden=(S.cfg.hidden||[]).filter(x=>!x.startsWith(pre));saveCfg();renderAll();toast('この月の隠した日をすべて戻しました')};
+$('#sheet').addEventListener('click',ev=>{
+  const g=ev.target.closest('td[data-gap]');
+  if(g){const ds=g.dataset.gap.split(','),h=new Set(S.cfg.hidden||[]);const man=ds.filter(x=>h.has(x));
+    if(man.length){man.forEach(x=>h.delete(x));S.cfg.hidden=[...h].sort();saveCfg();renderAll();toast(`${man.length}日分を表示に戻しました`)}
+    else toast('「支給のない日を省く」「1ページに収める」で省略されています。オフにすると表示されます');return}
+  const td=ev.target.closest('td.d');if(!td||!td.dataset.date)return;
+  const d=parse(td.dataset.date),key=td.dataset.date,lbl=`${d.getMonth()+1}/${d.getDate()}`;
+  if(UI.click==='hide'){
+    if(td.parentElement.querySelector('.nm')){toast(`${lbl} は支給があるので隠せません`);return}
+    const h=new Set(S.cfg.hidden||[]);h.add(key);S.cfg.hidden=[...h].sort();saveCfg();renderAll();return}
+  const set=new Set();String(S.cfg.extraOff||'').split(/[\s,、]+/).forEach(t=>{const p=parse(t);if(p)set.add(ymd(p))});
+  if(set.has(key)){set.delete(key);toast(`${lbl} を休業日から外しました`)}
+  else{
+    const dw=d.getDay(),m=d.getMonth()+1,dd=d.getDate();
+    if(S.cfg.yearEnd&&((m===12&&dd>=29)||(m===1&&dd<=3))){toast('年末年始の休業日です。外すときは設定タブのチェックを外してください');return}
+    if(dw===0||dw===6||holName(d)){toast(`${lbl} は${holName(d)||'土日'}なので、もともと休みです`);return}
+    set.add(key);toast(`${lbl} を休業日にしました（支給日がずれる場合があります）`)
+  }
+  S.cfg.extraOff=[...set].sort().join('\n');saveCfg();fillSettings();renderAll();
+});
+
+/* ---- PDF ---- */
+const loadJs=src=>new Promise((ok,ng)=>{if(document.querySelector(`script[src="${src}"]`)){ok();return}const t=document.createElement('script');t.src=src;t.onload=ok;t.onerror=ng;document.head.append(t)});
+$('#pdfBtn').onclick=async ev=>{
+  const btn=ev.currentTarget;if(btn.disabled)return;btn.disabled=true;const lbl=btn.textContent;btn.textContent='作成中…';
+  let box=null;
+  try{
+    await loadJs('https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js');
+    await loadJs('https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js');
+    if(document.fonts&&document.fonts.ready)await document.fonts.ready;
+    box=document.createElement('div');box.className='pdfbox';box.append($('#sheet').cloneNode(true));box.firstChild.removeAttribute('id');document.body.append(box);
+    const sh=box.firstChild,W=sh.offsetWidth,MM=W/192,PH=Math.floor(279*MM);
+    const rel=el=>{const a=el.getBoundingClientRect(),b=sh.getBoundingClientRect();return{t:a.top-b.top,b:a.bottom-b.top}};
+    const tbl=sh.querySelector('.cal'),th=rel(sh.querySelector('.cal thead')),tb=rel(tbl),total=sh.scrollHeight;
+    const brks=[...sh.querySelectorAll('.cal tbody tr.first,.cal tbody tr.gap,.cal tfoot tr')].map(x=>rel(x).t);
+    sh.querySelectorAll('.sumgrid,.dn,.sh-note').forEach(x=>brks.push(rel(x).t-4));brks.push(tb.b+2,total);
+    const cv=await html2canvas(sh,{scale:2,backgroundColor:'#ffffff',logging:false,useCORS:true});
+    const k=cv.width/W,headH=th.b-th.t;
+    const pages=[];let y=0,guard=0;
+    const sp=sh.querySelector('.sumpage.brk'),FB=sp?rel(sp).t:null;
+    while(y<total-1&&guard++<200){if(FB!=null&&y<FB&&FB-y<60){y=FB;continue}const inTbl=pages.length&&y>th.b&&y<tb.b-1;const lim=y+PH-(inTbl?headH:0);const cand=brks.filter(b=>b>y+1&&b<=lim);let b=cand.length?Math.max(...cand):Math.min(lim,total);if(FB!=null&&y<FB-1&&b>FB)b=FB;pages.push({y0:y,y1:b,head:inTbl});y=b}
+    const {jsPDF}=window.jspdf,doc=new jsPDF({unit:'mm',format:'a4',orientation:'portrait'});
+    pages.forEach((pg,i)=>{
+      const hh=pg.head?headH:0,h=pg.y1-pg.y0,c=document.createElement('canvas');c.width=cv.width;c.height=Math.ceil((h+hh)*k);
+      const g=c.getContext('2d');g.fillStyle='#fff';g.fillRect(0,0,c.width,c.height);
+      if(hh)g.drawImage(cv,0,th.t*k,cv.width,hh*k,0,0,cv.width,hh*k);
+      g.drawImage(cv,0,pg.y0*k,cv.width,h*k,0,hh*k,cv.width,h*k);
+      if(i)doc.addPage();doc.addImage(c.toDataURL('image/jpeg',0.92),'JPEG',9,9,192,(h+hh)/MM);
+      doc.setFontSize(8);doc.text(`${i+1} / ${pages.length}`,201,292,{align:'right'});
+    });
+    const blob=doc.output('blob'),name=`通勤費支給予定表_${VY}-${pad(VM+1)}${UI.dept?'_'+UI.dept.replace(/[^\p{L}\p{N} ._-]/gu,''):''}.pdf`;
+    if(dl){try{await dl.save({filename:name,data:blob});toast('PDFを保存しました')}catch(e){toast(e&&e.code==='declined'?'保存をやめました':'PDFを保存できませんでした')}}
+    else{const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=name;document.body.append(a);a.click();setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove()},1000);toast('PDFを保存しました')}
+  }catch(e){toast('PDFを作れませんでした（ネット接続を確認してください）')}
+  finally{if(box)box.remove();btn.disabled=false;btn.textContent=lbl}
+};
+
+/* ---- 画面操作 ---- */
+function go(dm){const d=new Date(VY,VM+dm,1);VY=d.getFullYear();VM=d.getMonth();renderAll()}
+$('#prevM').onclick=()=>go(-1);$('#nextM').onclick=()=>go(1);$('#thisM').onclick=()=>{VY=today.getFullYear();VM=today.getMonth();renderAll()};
+document.addEventListener('keydown',ev=>{if(ev.key==='Escape')$('#helpOv').classList.remove('on');if($('#cal').style.display==='none'||/INPUT|SELECT|TEXTAREA/.test(document.activeElement.tagName))return;if(ev.key==='ArrowLeft')go(-1);if(ev.key==='ArrowRight')go(1)});
+$('#deptF').onchange=ev=>{UI.dept=ev.target.value;saveUI();renderAll()};
+[['hide','o_hide'],['rc','o_rc'],['dn','o_dn']].forEach(([k,id])=>{$('#'+id).checked=!!UI[k];$('#'+id).onchange=ev=>{UI[k]=ev.target.checked;saveUI();renderAll()}});
+$$('.tabs button').forEach(b=>b.onclick=()=>{$$('.tabs button').forEach(x=>x.setAttribute('aria-selected',x===b));['cal','emp','set'].forEach(t=>$('#'+t).style.display=t===b.dataset.tab?'block':'none')});
+$('#helpBtn').onclick=()=>$('#helpOv').classList.add('on');$('#helpX').onclick=()=>$('#helpOv').classList.remove('on');
+$('#helpOv').onclick=ev=>{if(ev.target.id==='helpOv')ev.currentTarget.classList.remove('on')};
+$('#limTbl').innerHTML=LIMITS.map(l=>`<tr><td>${l[2]}</td><td class="num">${l[1]?num(l[1])+'円':'全額課税'}</td></tr>`).join('');
+$('#printBtn').onclick=()=>{
+  if(dl){const css=$$('style').map(s=>s.textContent).join('\n');const html=`<!DOCTYPE html><html lang="ja"><head><meta charset="utf-8"><title>${esc(S.cfg.title||DEF.title)} ${VY}年${VM+1}月</title><style>${css}</style></head><body class="pdoc">${$('#sheet').outerHTML}<script>window.addEventListener('load',()=>setTimeout(()=>print(),300))<\/script></body></html>`;
+    saveFile(`通勤費支給予定表_${VY}-${pad(VM+1)}${UI.dept?'_'+UI.dept.replace(/[^\p{L}\p{N} ._-]/gu,''):''}.html`,html,'text/html');toast('印刷用ファイルを保存します。開くと印刷画面が出ます');return}
+  try{window.print()}catch(e){toast('印刷できませんでした')}
+};
+fillSettings();typeVis();setStatus();renderAll();initCaps();
+setInterval(()=>{const t=new Date();t.setHours(0,0,0,0);if(t.getTime()!==today.getTime()){today=t;renderAll()}},60000);
+}
+</script>
+</body>
+</html>
